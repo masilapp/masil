@@ -28,7 +28,7 @@ function StepIcon({ step, className }: { step: DirectionsStep; className?: strin
 function stopName(name: string | null) {
     if (!name)
         return "";
-    return /[가-힣]/.test(name) ? name.replace(/\s+[A-Za-z][A-Za-z0-9 .'&()-]*$/, "").trim() || name : name;
+    return /[가-힣ぁ-んァ-ヶ一-龯]/.test(name) ? name.replace(/\s+[A-Za-zÀ-ž][A-Za-zÀ-ž0-9 .'&()-]*$/, "").trim() || name : name;
 }
 
 /** 구글 지도처럼 내 위치를 따라가며 지금 할 일을 알려 주는 실시간 길 안내 */
