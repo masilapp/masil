@@ -62,6 +62,22 @@ function toFound(p: google.maps.places.Place): FoundPlace | null {
         priceLevel: (p.priceLevel as string | null | undefined) ?? null,
     };
 }
+/** 글자로 장소를 찾는다. restrict를 주면 그 범위 안에서만 찾는다 (이 지역에서 재검색) */
+export async function searchPlacesByText(places: google.maps.PlacesLibrary, text: string, area: {
+    bounds?: google.maps.LatLngBounds | null;
+    center?: google.maps.LatLng | null;
+    restrict?: boolean;
+}) {
+    const { bounds, center, restrict } = area;
+    const { places: found } = await places.Place.searchByText({
+        textQuery: text,
+        fields: FIELDS,
+        language: getClientLanguage(),
+        maxResultCount: 15,
+        ...(bounds ? (restrict ? { locationRestriction: bounds } : { locationBias: bounds }) : center ? { locationBias: { center, radius: 5000 } } : {}),
+    });
+    return found.map(toFound).filter((p): p is FoundPlace => Boolean(p));
+}
 const RECENT_KEY = "rf:recent-search";
 function loadRecent(): string[] {
     try {
@@ -84,7 +100,8 @@ type Props = {
     open: boolean;
     onClose: () => void;
     onPick: (place: FoundPlace) => void;
-    onResults: (places: FoundPlace[], label: string) => void;
+    /** query: 실제로 검색한 글자 (이 지역에서 재검색에 다시 쓴다) */
+    onResults: (places: FoundPlace[], label: string, query: string) => void;
     onPickMarker: (markerId: string) => void;
 };
 export function PlaceSearch({ open, onClose, onPick, onResults, onPickMarker }: Props) {
@@ -146,25 +163,16 @@ export function PlaceSearch({ open, onClose, onPick, onResults, onPickMarker }: 
         setBusy(true);
         pushRecent(label);
         try {
-            const center = map?.getCenter();
-            const bounds = map?.getBounds();
-            const { places: found } = await places.Place.searchByText({
-                textQuery: text,
-                fields: FIELDS,
-                language: getClientLanguage(),
-                maxResultCount: 15,
-                ...(bounds ? { locationBias: bounds } : center ? { locationBias: { center, radius: 5000 } } : {}),
-            });
+            const list = await searchPlacesByText(places, text, { bounds: map?.getBounds(), center: map?.getCenter() });
             if (id !== req.current)
                 return;
-            const list = found.map(toFound).filter((p): p is FoundPlace => Boolean(p));
-            onResults(list, label);
+            onResults(list, label, text);
             onClose();
         }
         catch {
             if (id !== req.current)
                 return;
-            onResults([], label);
+            onResults([], label, text);
             onClose();
         }
         finally {

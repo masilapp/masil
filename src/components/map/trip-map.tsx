@@ -3,9 +3,9 @@ import { useLanguage, useTranslation } from "@/components/i18n/language-provider
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
-import { AdvancedMarker, APIProvider, ColorScheme, Map, RenderingType, useMap } from "@vis.gl/react-google-maps";
+import { AdvancedMarker, APIProvider, ColorScheme, Map, RenderingType, useMap, useMapsLibrary } from "@vis.gl/react-google-maps";
 import { MapCameraControls } from "@/components/map/map-camera-controls";
-import { ChevronLeft, Footprints, LocateFixed, Play, Plus, Search, Settings, X } from "@/components/icons";
+import { ChevronLeft, Footprints, Loader2, LocateFixed, Play, Plus, RotateCw, Search, Settings, X } from "@/components/icons";
 import { BottomSheet } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { SearchPlaceSheet } from "@/components/map/search-place-sheet";
@@ -22,7 +22,7 @@ import { ClusteredMarkers } from "@/components/map/clustered-markers";
 import { ResultPin } from "@/components/map/marker-pin";
 import { MarkerSheet } from "@/components/map/marker-sheet";
 import { PlaceResults } from "@/components/map/place-results";
-import { PlaceSearch, type FoundPlace } from "@/components/map/place-search";
+import { PlaceSearch, searchPlacesByText, type FoundPlace } from "@/components/map/place-search";
 import { useScheduleItems } from "@/hooks/use-trip-data";
 import { dayStops, useDayLegs } from "@/hooks/use-route";
 import { tripDays } from "@/lib/date";
@@ -133,6 +133,8 @@ export function TripMap({ extensions, addPreset, onAddPresetConsumed, directionT
     const [results, setResults] = useState<{
         places: FoundPlace[];
         label: string;
+        /** 글자로 검색한 결과일 때만: 이 지역에서 재검색에 다시 쓴다 */
+        query?: string;
         origin: {
             lat: number;
             lng: number;
@@ -234,10 +236,80 @@ export function TripMap({ extensions, addPreset, onAddPresetConsumed, directionT
             panAbove({ lat: selected.lat, lng: selected.lng });
     }, [selected?.id]); // eslint-disable-line react-hooks/exhaustive-deps
     const activePlace = results?.places[activeResult] ?? null;
+    /** 이 지역에서 재검색한 직후엔 사용자가 맞춘 화면을 그대로 둔다 */
+    const keepView = useRef(false);
     useEffect(() => {
+        if (keepView.current) {
+            keepView.current = false;
+            return;
+        }
         if (activePlace)
             panAbove({ lat: activePlace.lat, lng: activePlace.lng }, 14);
     }, [activePlace?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    const placesLib = useMapsLibrary("places");
+    /** 검색 결과를 띄운 뒤 사용자가 지도를 직접 움직였는지 (그때만 재검색 버튼을 띄운다) */
+    const [moved, setMoved] = useState(false);
+    const [researching, setResearching] = useState(false);
+    const researchReq = useRef(0);
+    const searchQuery = results?.query;
+    useEffect(() => {
+        setMoved(false);
+        if (!map || !searchQuery)
+            return;
+        // 손으로 끌기·두 손가락 확대·휠·두 번 탭만 센다. 결과 카드를 넘길 때의 자동 이동은 세지 않는다
+        let gesture = false;
+        const mark = () => {
+            gesture = true;
+        };
+        const onTouch = (e: TouchEvent) => {
+            if (e.touches.length > 1)
+                gesture = true;
+        };
+        const div = map.getDiv();
+        div.addEventListener("wheel", mark, { passive: true, capture: true });
+        div.addEventListener("touchstart", onTouch, { passive: true, capture: true });
+        div.addEventListener("dblclick", mark, { capture: true });
+        const drag = map.addListener("dragstart", mark);
+        const idle = map.addListener("idle", () => {
+            if (!gesture)
+                return;
+            gesture = false;
+            setMoved(true);
+        });
+        return () => {
+            div.removeEventListener("wheel", mark, { capture: true });
+            div.removeEventListener("touchstart", onTouch, { capture: true });
+            div.removeEventListener("dblclick", mark, { capture: true });
+            drag.remove();
+            idle.remove();
+        };
+    }, [map, searchQuery, results]);
+    const searchThisArea = async () => {
+        if (!placesLib || !map || !results?.query)
+            return;
+        const query = results.query;
+        const label = results.label;
+        const id = ++researchReq.current;
+        setResearching(true);
+        try {
+            const places = await searchPlacesByText(placesLib, query, { bounds: map.getBounds(), center: map.getCenter(), restrict: true });
+            if (id !== researchReq.current)
+                return;
+            keepView.current = true;
+            setSelectedId(null);
+            setDetailPlace(null);
+            setActiveResult(0);
+            setResults({ places, label, query, origin: centerNow() });
+        }
+        catch {
+            if (id === researchReq.current)
+                setResults({ places: [], label, query, origin: centerNow() });
+        }
+        finally {
+            if (id === researchReq.current)
+                setResearching(false);
+        }
+    };
     const center = trip.dest_lat != null && trip.dest_lng != null ? { lat: trip.dest_lat, lng: trip.dest_lng } : DEFAULT_CENTER;
     const compact = zoomedOut && visible.length > 6;
     const inDirections = Boolean(directions);
@@ -402,6 +474,17 @@ export function TripMap({ extensions, addPreset, onAddPresetConsumed, directionT
                   </button>
                 </motion.div>))}
             </AnimatePresence>
+            {/* 이 지역에서 재검색: 높이를 차지하지 않게 가운데에 띄운다 */}
+            <div className="relative h-0">
+              <AnimatePresence>
+                {results?.query && (moved || researching) && (<motion.div key="research" initial={{ opacity: 0, y: -8, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -8, scale: 0.96 }} transition={{ type: "spring", stiffness: 520, damping: 34 }} className="absolute inset-x-0 top-2 z-10 flex justify-center">
+                    <button type="button" onClick={searchThisArea} disabled={researching} className="press pointer-events-auto flex h-10 items-center gap-1.5 whitespace-nowrap rounded-full bg-white pl-3.5 pr-4 text-[13.5px] font-bold text-primary shadow-float ring-1 ring-black/5 disabled:opacity-80">
+                      {researching ? <Loader2 className="h-4 w-4 animate-spin"/> : <RotateCw className="h-4 w-4"/>}
+                      {translateUI("이 지역에서 재검색")}
+                    </button>
+                  </motion.div>)}
+              </AnimatePresence>
+            </div>
             {/* 지도 버튼: 카카오맵·네이버지도처럼 오른쪽 위에 작은 버튼으로 */}
             <div className="mt-2 flex justify-end">
               <div className="pointer-events-auto flex flex-col items-end gap-1.5">
@@ -443,10 +526,10 @@ export function TripMap({ extensions, addPreset, onAddPresetConsumed, directionT
             setSelectedId(null);
             setActiveResult(0);
             setResults({ places: [p], label: p.name, origin: centerNow() });
-        }} onResults={(places, label) => {
+        }} onResults={(places, label, query) => {
             setSelectedId(null);
             setActiveResult(0);
-            setResults({ places, label, origin: centerNow() });
+            setResults({ places, label, query, origin: centerNow() });
             if (places.length > 1 && map) {
                 const b = new google.maps.LatLngBounds();
                 places.forEach((p) => b.extend(p));
