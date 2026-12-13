@@ -6,7 +6,7 @@ import { motion } from "framer-motion";
 import { AdvancedMarker, useMap, useMapsLibrary } from "@vis.gl/react-google-maps";
 import { format } from "date-fns";
 import { ko } from "date-fns/locale";
-import { ArrowDownUp, Bus, Car, ChevronDown, ChevronRight, ExternalLink, Footprints, Loader2, LocateFixed, MapPin, TrainFront, X } from "@/components/icons";
+import { ArrowDownUp, Bus, Car, ChevronDown, ChevronRight, ExternalLink, Footprints, Loader2, LocateFixed, MapPin, Navigation, TrainFront, X } from "@/components/icons";
 import { useLocationSharing } from "@/components/location/location-provider";
 import { MapPolyline } from "@/components/map/polyline";
 import { useTrip } from "@/components/trip/trip-provider";
@@ -18,6 +18,8 @@ import { fetchDirections, type DirectionsMode, type DirectionsRoute } from "@/ho
 import { decodePolyline, formatDistance, formatDuration, mapLeftInset, type LatLng } from "@/lib/geo";
 import { cn } from "@/lib/utils";
 import { LiveTransitCard } from "@/components/transit/live-transit-card";
+import { LiveNavigation } from "@/components/map/live-navigation";
+import { requestCompass } from "@/hooks/use-live-position";
 export type DirectionsTarget = {
     name: string;
     lat: number;
@@ -112,6 +114,8 @@ export function DirectionsPanel({ target, onClose }: {
     const [loading, setLoading] = useState(false);
     const [routeErrors, setRouteErrors] = useState<Partial<Record<DirectionsMode, boolean>>>({});
     const [expanded, setExpanded] = useState(false);
+    /** 실시간 길 안내 중 */
+    const [navRoute, setNavRoute] = useState<DirectionsRoute | null>(null);
     // 내 위치를 못 얻으면 숙소를 출발지로
     useEffect(() => {
         if (posError && originKey === "me" && hotel)
@@ -165,6 +169,8 @@ export function DirectionsPanel({ target, onClose }: {
     }
     else
         setDestination(point); setPicker(null); };
+    if (navRoute)
+        return <LiveNavigation route={navRoute} mode={mode} destination={destination} onExit={() => setNavRoute(null)}/>;
     if (mapPicking)
         return <><div className="pointer-events-none fixed left-1/2 top-1/2 z-30 -translate-x-1/2 -translate-y-full text-primary"><MapPin weight="fill" className="h-10 w-10"/></div><div className="fixed inset-x-3 bottom-nav-offset lg:left-[calc(var(--side-w)+0.75rem)] z-30 mx-auto max-w-lg space-y-3 rounded-2xl bg-white p-4 shadow-float"><p className="text-sm font-semibold">{translateUI("지도를 움직여 ")}{translateUI(mapPicking === "origin" ? "출발지" : "도착지")}{translateUI("를 골라 주세요")}</p><div className="flex gap-2"><Button variant="outline" onClick={() => setMapPicking(null)}>{translateUI("취소")}</Button><Button className="flex-1" onClick={() => { const center = map?.getCenter(); if (!center)
             return; const point = { name: "지도에서 선택한 지점", lat: center.lat(), lng: center.lng() }; if (mapPicking === "origin") {
@@ -271,6 +277,15 @@ export function DirectionsPanel({ target, onClose }: {
             })() : (<span className="flex-1 text-sm font-semibold text-ink-muted">{translateUI(routeErrors[mode] ? "경로 서비스를 불러오지 못했어요. 다시 시도해 주세요." : mode === "TRANSIT" ? "지금은 운행 중인 대중교통 경로가 없어요." : "경로를 찾지 못했어요.")}</span>))}
             <ChevronDown className={cn("h-5 w-5 shrink-0 text-ink-subtle transition-transform", expanded && "rotate-180")}/>
           </button>
+          {translateUI(route && !loading && originKey === "me" && (<div className="px-4 pb-3.5">
+              <button type="button" onClick={() => {
+                    // iPhone 나침반 권한은 누른 그 순간에만 물을 수 있다
+                    void requestCompass();
+                    setExpanded(false);
+                    setNavRoute(route);
+                }} className="press flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#1A73E8] text-[15px] font-bold text-white shadow-[0_10px_24px_-12px_rgba(26,115,232,0.9)]">
+                <Navigation weight="fill" className="h-5 w-5"/>{translateUI("안내 시작")}</button>
+            </div>))}
 
           {translateUI(expanded && route && (<ol className="max-h-[42dvh] overflow-y-auto border-t border-border/70 px-4 py-3">
               {translateUI(route.steps.map((s, i) => (<li key={i} className="relative flex gap-3 pb-4 last:pb-1">
