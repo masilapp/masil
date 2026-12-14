@@ -1,6 +1,7 @@
 "use client";
 import { useTranslation } from "@/components/i18n/language-provider";
-import { MapPin, Navigation } from "@/components/icons";
+import { ExternalLink, MapPin, Navigation } from "@/components/icons";
+import { googleMapsPlaceUrl } from "@/lib/google-maps";
 import { PageHeader, TabPage } from "@/components/layout/page-header";
 import { Card, EmptyState } from "@/components/ui/card";
 import { DateFilter } from "@/components/map/date-filter";
@@ -24,7 +25,8 @@ export function MarkerListView({ notice }: {
         </Card>) : (<ul className="mt-3 overflow-hidden rounded-2xl bg-white ring-1 ring-border/60">
           {translateUI(visible.map((m) => {
                 const meta = CATEGORY_META[m.category];
-                return (<li key={m.id} className="flex min-h-[64px] items-center gap-3 border-b border-border/60 px-4 py-3 last:border-0">
+                return (<li key={m.id} className="flex min-h-[64px] items-center border-b border-border/60 last:border-0">
+                <a href={googleMapsPlaceUrl({ name: m.name, lat: m.lat, lng: m.lng, placeId: m.place_id })} target="_blank" rel="noreferrer" aria-label={translateUI(`${m.name} 구글 지도에서 보기`)} className="flex min-w-0 flex-1 items-center gap-3 py-3 pl-4 pr-2 active:bg-fill">
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[14px] text-white" style={{ backgroundColor: meta.color }}>
                   <meta.icon weight="fill" className="h-5 w-5"/>
                 </span>
@@ -36,7 +38,9 @@ export function MarkerListView({ notice }: {
                     {translateUI(m.memo && ` · ${m.memo}`)}
                   </p>
                 </div>
-                <a href={directionsUrl(m)} target="_blank" rel="noreferrer" aria-label={translateUI("길찾기")} className="flex h-12 w-12 items-center justify-center text-secondary">
+                <ExternalLink aria-hidden className="h-4 w-4 shrink-0 text-ink-subtle"/>
+                </a>
+                <a href={directionsUrl(m)} target="_blank" rel="noreferrer" aria-label={translateUI("길찾기")} className="mr-1 flex h-12 w-12 shrink-0 items-center justify-center text-secondary">
                   <Navigation className="h-5 w-5"/>
                 </a>
               </li>);
