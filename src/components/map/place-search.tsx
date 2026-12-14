@@ -276,7 +276,7 @@ export function PlaceSearch({ open, onClose, onPick, onResults, onPickMarker }: 
                 <li>
                   <button type="button" onClick={() => searchText(query)} className="flex min-h-[52px] w-full items-center gap-3 px-3 text-left text-sm font-semibold text-primary active:bg-fill">
                     <Search className="h-5 w-5"/>
-                    &lsquo;{translateUI(query)}{translateUI("&rsquo; 검색 결과 모두 보기")}</button>
+                    {translateUI(`‘${query}’ 검색 결과 모두 보기`)}</button>
                 </li>
               </ul>) : (!query &&
             recent.length > 0 && (<section>
