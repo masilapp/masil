@@ -1845,5 +1845,6 @@
   "{0} 승차": "Board at {0}",
   "{0} 하차": "Get off at {0}",
   "구글 지도": "Google Maps",
-  "구글 지도에서 보기": "View in Google Maps"
+  "구글 지도에서 보기": "View in Google Maps",
+  "{0} 구글 지도에서 보기": "View {0} in Google Maps"
 }
