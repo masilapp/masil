@@ -1,7 +1,8 @@
 "use client";
 import { useTranslation } from "@/components/i18n/language-provider";
 import { useEffect, useState } from "react";
-import { CalendarDays, Navigation, Pencil, Trash2, User } from "@/components/icons";
+import { CalendarDays, Map as MapIcon, Navigation, Pencil, Trash2, User } from "@/components/icons";
+import { googleMapsPlaceUrl } from "@/lib/google-maps";
 import { toast } from "sonner";
 import { BottomSheet } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/card";
@@ -113,6 +114,10 @@ export function MarkerSheet({ marker, onClose, onDirections, children, actions }
                 <a href={directionsUrl(marker)} target="_blank" rel="noreferrer">
                   <Navigation weight="fill"/>{translateUI("길찾기")}</a>
               </Button>))}
+            <Button asChild variant="soft">
+              <a href={googleMapsPlaceUrl({ name: marker.name, lat: marker.lat, lng: marker.lng, placeId: marker.place_id })} target="_blank" rel="noreferrer">
+                <MapIcon weight="fill"/>{translateUI("구글 지도")}</a>
+            </Button>
             {translateUI(actions)}
           </div>
 
