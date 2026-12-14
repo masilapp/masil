@@ -780,7 +780,6 @@
   "장소, 맛집, 역 이름 검색": "Search places, restaurants, stations",
   "지우기": "Clear",
   "우리 지도에 저장된 장소": "Places saved to our map",
-  "&rsquo; 검색 결과 모두 보기": "View all '{0}' search results",
   "최근 검색": "Recent Searches",
   "검색을 준비하고 있어요…": "Preparing search…",
   "검색어를 입력하고 키보드의 검색을 눌러 보세요.": "Enter a search term and press search on the keyboard.",
@@ -1846,5 +1845,6 @@
   "{0} 하차": "Get off at {0}",
   "구글 지도": "Google Maps",
   "구글 지도에서 보기": "View in Google Maps",
-  "{0} 구글 지도에서 보기": "View {0} in Google Maps"
+  "{0} 구글 지도에서 보기": "View {0} in Google Maps",
+  "‘{0}’ 검색 결과 모두 보기": "View all results for ‘{0}’"
 }
