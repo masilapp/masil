@@ -2,7 +2,8 @@
 import { useTranslation } from "@/components/i18n/language-provider";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ExternalLink, GripVertical, Pencil, Search, Star } from "@/components/icons";
+import { ExternalLink, GripVertical, Map as MapIcon, Pencil, Search, Star } from "@/components/icons";
+import { googleMapsPlaceUrl } from "@/lib/google-maps";
 import { CATEGORY_META } from "@/lib/constants";
 import { hhmm } from "@/lib/datetime";
 import { isMeal, SCHEDULE_META } from "@/lib/schedule";
@@ -58,6 +59,9 @@ export function TimelineItem({ item, marker, onOpen, onEdit, badge, stop, aside,
         </button>
         {translateUI(item.tabelog_url && (<a href={item.tabelog_url} target="_blank" rel="noreferrer" className="flex w-14 shrink-0 flex-col items-center justify-center gap-0.5 border-l border-border/70 text-[11px] font-bold text-primary">
             <ExternalLink className="h-4 w-4"/>{translateUI("예약")}</a>))}
+        {translateUI(marker && (<a href={googleMapsPlaceUrl({ name: marker.name, lat: marker.lat, lng: marker.lng, placeId: marker.place_id })} target="_blank" rel="noreferrer" aria-label={translateUI("구글 지도에서 보기")} className="flex w-10 shrink-0 items-center justify-center text-ink-subtle active:text-primary">
+            <MapIcon className="h-[18px] w-[18px]"/>
+          </a>))}
         {translateUI(onEdit && (<button type="button" aria-label={translateUI("편집")} onClick={onEdit} className="flex w-10 shrink-0 items-center justify-center text-ink-subtle active:text-ink">
             <Pencil className="h-4 w-4"/>
           </button>))}
