@@ -1,17 +1,17 @@
 "use client";
-import { useLanguage, useTranslation } from "@/components/i18n/language-provider";
+import { useMountOnOpen } from "@/hooks/use-mount-on-open";
+import { useTranslation } from "@/components/i18n/language-provider";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
-import { AdvancedMarker, APIProvider, ColorScheme, Map, RenderingType, useMap, useMapsLibrary } from "@vis.gl/react-google-maps";
+import { AdvancedMarker, ColorScheme, Map, RenderingType, useMap, useMapsLibrary } from "@vis.gl/react-google-maps";
 import { MapCameraControls } from "@/components/map/map-camera-controls";
 import { ChevronLeft, Footprints, Loader2, LocateFixed, Play, Plus, RotateCw, Search, Settings, X } from "@/components/icons";
 import { BottomSheet } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
-import { SearchPlaceSheet } from "@/components/map/search-place-sheet";
 import { AssistantFab } from "@/components/assistant/assistant-fab";
 import { useTrip } from "@/components/trip/trip-provider";
-import { AddPlaceSheet, type AddPlacePreset } from "@/components/map/add-place-sheet";
+import type { AddPlacePreset } from "@/components/map/add-place-sheet";
 import { DateFilter } from "@/components/map/date-filter";
 import { DayRouteLayer } from "@/components/map/day-route-layer";
 import { DayFollow } from "@/components/map/day-follow";
@@ -20,18 +20,20 @@ import type {DirectionsTarget} from "@/components/map/directions-panel";
 const DirectionsPanel=dynamic(()=>import("@/components/map/directions-panel").then(m=>m.DirectionsPanel),{ssr:false});
 import { ClusteredMarkers } from "@/components/map/clustered-markers";
 import { ResultPin } from "@/components/map/marker-pin";
-import { MarkerSheet } from "@/components/map/marker-sheet";
-import { PlaceResults } from "@/components/map/place-results";
 import { PlaceSearch, searchPlacesByText, type FoundPlace } from "@/components/map/place-search";
 import { useScheduleItems } from "@/hooks/use-trip-data";
 import { dayStops, useDayLegs } from "@/hooks/use-route";
 import { tripDays } from "@/lib/date";
-import { GOOGLE_MAPS_API_KEY, GOOGLE_MAPS_MAP_ID } from "@/lib/env";
+import { GOOGLE_MAPS_MAP_ID } from "@/lib/env";
 import { dayColor, mapLeftInset } from "@/lib/geo";
 import { guessCategory } from "@/lib/place-category";
 import type { Marker } from "@/types/db";
 import { MAP_STYLES, mapTypeForStyle, normalizeMapStyle } from "@/lib/map-styles";
-import { OfflineMapPanel } from "@/components/map/offline-map-panel";
+const SearchPlaceSheet = dynamic(() => import("@/components/map/search-place-sheet").then((m) => m.SearchPlaceSheet), { ssr: false });
+const AddPlaceSheet = dynamic(() => import("@/components/map/add-place-sheet").then((m) => m.AddPlaceSheet), { ssr: false });
+const MarkerSheet = dynamic(() => import("@/components/map/marker-sheet").then((m) => m.MarkerSheet), { ssr: false });
+const PlaceResults = dynamic(() => import("@/components/map/place-results").then((m) => m.PlaceResults), { ssr: false });
+const OfflineMapPanel = dynamic(() => import("@/components/map/offline-map-panel").then((m) => m.OfflineMapPanel), { ssr: false });
 const DEFAULT_CENTER = { lat: 35.681236, lng: 139.767125 };
 function FitToMarkers({ markers, trigger }: {
     markers: Marker[];
@@ -128,6 +130,7 @@ export function TripMap({ extensions, addPreset, onAddPresetConsumed, directionT
     const zoomedOut = useZoomedOut();
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [adding, setAdding] = useState(false);
+    const mountAddSheet = useMountOnOpen(adding);
     const [preset, setPreset] = useState<AddPlacePreset | null>(null);
     const [searching, setSearching] = useState(false);
     const [results, setResults] = useState<{
@@ -143,6 +146,7 @@ export function TripMap({ extensions, addPreset, onAddPresetConsumed, directionT
     const [activeResult, setActiveResult] = useState(0);
     const [directions, setDirections] = useState<DirectionsTarget | null>(null);
     const [detailPlace, setDetailPlace] = useState<FoundPlace | null>(null);
+    const mountPlaceSheet = useMountOnOpen(Boolean(detailPlace));
     const [menuOpen, setMenuOpen] = useState(false);
     const [layersOpen, setLayersOpen] = useState(false);
     const [showRoute, setShowRoute] = useState(true);
@@ -197,7 +201,12 @@ export function TripMap({ extensions, addPreset, onAddPresetConsumed, directionT
             setFollow(stops.length ? stops.length - 1 : null);
     }, [follow, stops.length]);
     const following = follow !== null && Boolean(stops[follow]);
-    const nextDay = dayIndex >= 0 ? days.slice(dayIndex + 1).find((d) => dayStops(items, markers, d).length > 0) ?? null : null;
+    const nextDay = useMemo(() => {
+        if (dayIndex < 0) return null;
+        const markerIds = new Set(markers.map((marker) => marker.id));
+        const daysWithStops = new Set(items.filter((item) => item.marker_id && markerIds.has(item.marker_id)).map((item) => item.date));
+        return days.slice(dayIndex + 1).find((day) => daysWithStops.has(day)) ?? null;
+    }, [dayIndex, days, items, markers]);
     /** 3D 진입 지점: 선택한 장소 → 화면 중심에서 가장 가까운 보이는 장소 */
     const focusTarget = useCallback(() => {
         const picked = visible.find((m) => m.id === selectedId);
@@ -231,6 +240,7 @@ export function TripMap({ extensions, addPreset, onAddPresetConsumed, directionT
         }
     }, [addPreset, onAddPresetConsumed]);
     const selected = markers.find((m) => m.id === selectedId) ?? null;
+    const mountMarkerSheet = useMountOnOpen(Boolean(selected));
     useEffect(() => {
         if (selected)
             panAbove({ lat: selected.lat, lng: selected.lng });
@@ -540,11 +550,11 @@ export function TripMap({ extensions, addPreset, onAddPresetConsumed, directionT
             setSelectedId(id);
         }}/>
 
-      <AddPlaceSheet open={adding} onOpenChange={setAdding} preset={preset} onCreated={(m) => {
+      {mountAddSheet && <AddPlaceSheet open={adding} onOpenChange={setAdding} preset={preset} onCreated={(m) => {
             setResults(null);
             setSelectedId(m.id);
-        }}/>
-      <SearchPlaceSheet place={detailPlace} onClose={() => setDetailPlace(null)} onSave={savePlace} onDirections={(p) => {
+        }}/>}
+      {mountPlaceSheet && <SearchPlaceSheet place={detailPlace} onClose={() => setDetailPlace(null)} onSave={savePlace} onDirections={(p) => {
             setDetailPlace(null);
             setDirections({
                 name: p.name,
@@ -552,7 +562,7 @@ export function TripMap({ extensions, addPreset, onAddPresetConsumed, directionT
                 lng: p.lng,
                 placeId: p.id,
             });
-        }}/>
+        }}/>}
       <BottomSheet open={menuOpen} onOpenChange={setMenuOpen} title={translateUI("지도 도구")} description={translateUI("여행 장소와 주변 정보를 빠르게 찾아요")}>
         <div className="grid grid-cols-2 gap-3 [&_button]:min-h-14 [&_button]:w-full [&_button]:justify-start [&_button]:rounded-2xl [&_button]:bg-fill [&_button]:p-4 [&_button]:text-left [&_button]:text-sm [&_button]:font-semibold [&_button]:shadow-none [&_a]:min-h-14" onClick={(e) => { if ((e.target as HTMLElement).closest("button,a"))
         setMenuOpen(false); }}>
@@ -574,9 +584,9 @@ export function TripMap({ extensions, addPreset, onAddPresetConsumed, directionT
               <Switch checked={layer.visible} onCheckedChange={layer.onChange}/>
             </label>)))}
         </div>
-        <OfflineMapPanel />
+        {layersOpen && <OfflineMapPanel />}
       </BottomSheet>
-      <MarkerSheet marker={inDirections ? null : selected} onClose={() => setSelectedId(null)} onDirections={(m) => {
+      {mountMarkerSheet && <MarkerSheet marker={inDirections ? null : selected} onClose={() => setSelectedId(null)} onDirections={(m) => {
             setSelectedId(null);
             setDirections({
                 name: m.name,
@@ -585,17 +595,7 @@ export function TripMap({ extensions, addPreset, onAddPresetConsumed, directionT
                 placeId: m.place_id,
             });
         }} actions={selected ? extensions?.markerSheetActions?.(selected) : null}>
-        {translateUI(selected ? extensions?.markerSheetChildren?.(selected) : null)}
-      </MarkerSheet>
+        {translateUI(!inDirections && selected ? extensions?.markerSheetChildren?.(selected) : null)}
+      </MarkerSheet>}
     </div>);
 }
-export function MapsProvider({ children }: {
-    children: React.ReactNode;
-}) {
-    const translateUI = useTranslation();
-    const { language } = useLanguage();
-    return (<APIProvider apiKey={GOOGLE_MAPS_API_KEY} language={language} region="KR" libraries={["places", "marker", "geometry"]}>
-      {translateUI(children)}
-    </APIProvider>);
-}
-export const hasMapsKey = Boolean(GOOGLE_MAPS_API_KEY);

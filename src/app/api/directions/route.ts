@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { computeAuto, computeDirections, takeBudget, UpstreamError, type DirectionsMode, type DirectionsRoute } from "@/lib/server/directions";
 import { createClient } from "@/lib/supabase/server";
 import { getServerLanguage } from "@/lib/i18n/server";
-import { koreanizeDeep } from "@/lib/server/koreanize";
+import { koreanize, koreanizeDeep } from "@/lib/server/koreanize";
 import { mapConcurrent } from "@/lib/concurrency";
 
 /**
@@ -13,6 +13,7 @@ const localize = <T,>(v: T, quick = false) => (getServerLanguage() === "ko" ? ko
 
 type Point = { lat: number; lng: number };
 type Body = {
+  labels?: unknown;
   /** 단일 구간 */
   from?: Point;
   to?: Point;
@@ -35,12 +36,25 @@ export async function POST(request: Request) {
   const user = auth?.claims?.sub ? { id: auth.claims.sub } : null;
   if (!user) return NextResponse.json({ error: "로그인이 필요해요." }, { status: 401 });
 
+  const parsed: unknown = await request.json().catch(() => null);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return NextResponse.json({ error: "출발지와 도착지가 필요해요." }, { status: 400 });
+  }
+  const body = parsed as Body;
+  const tooMany = () => NextResponse.json({ error: "잠시 후 다시 시도해 주세요." }, { status: 429 });
+
+  if (body.labels !== undefined) {
+    const { labels } = body;
+    if (!Array.isArray(labels) || labels.length > 60 || labels.some((label) => typeof label !== "string" || label.length >= 400)) {
+      return NextResponse.json({ error: "잘못된 요청이에요." }, { status: 400 });
+    }
+    if (getServerLanguage() !== "ko" || !labels.length) return NextResponse.json({ labels: {} });
+    if (!takeBudget(user.id, Math.ceil(labels.length / 10))) return tooMany();
+    return NextResponse.json({ labels: Object.fromEntries(await koreanize(labels, 6500)) });
+  }
+
   const key = process.env.GOOGLE_MAPS_SERVER_KEY;
   if (!key) return NextResponse.json({ error: "경로 API가 설정되지 않았어요." }, { status: 503 });
-
-  const body = (await request.json().catch(() => ({}))) as Body;
-
-  const tooMany = () => NextResponse.json({ error: "잠시 후 다시 시도해 주세요." }, { status: 429 });
 
   if (Array.isArray(body.points)) {
     const points = body.points.filter(valid).slice(0, 25);

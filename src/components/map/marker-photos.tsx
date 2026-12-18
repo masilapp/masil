@@ -16,9 +16,9 @@ export function MarkerPhotos({ markerId }: {
 }) {
     const translateUI = useTranslation();
     const { trip, me } = useTrip();
-    const { photos: all, uploads: allUploads, removeLocal, patchLocal } = useTripPhotos(trip.id);
-    const photos = useMemo(() => all.filter((p) => p.marker_id === markerId).reverse(), [all, markerId]);
-    const uploads = useMemo(() => allUploads.filter((u) => u.markerId === markerId && u.status !== "done"), [allUploads, markerId]);
+    const { photos: ordered, uploads: queued, removeLocal, patchLocal } = useTripPhotos(trip.id, { markerId });
+    const photos = useMemo(() => [...ordered].reverse(), [ordered]);
+    const uploads = useMemo(() => queued.filter((u) => u.status !== "done"), [queued]);
     const [viewing, setViewing] = useState<number | null>(null);
     const input = useRef<HTMLInputElement>(null);
     const upload = (files: FileList | null) => {

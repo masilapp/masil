@@ -7,7 +7,7 @@ import { ImageSquare } from "@/components/icons";
 import dynamic from "next/dynamic";
 const PhotoViewer=dynamic(()=>import("@/components/album/photo-viewer").then(m=>m.PhotoViewer),{ssr:false});
 import { useTrip } from "@/components/trip/trip-provider";
-import { useTripPhotos, type TripPhoto } from "@/hooks/use-trip-photos";
+import { queuePhotoThumbnail, useTripPhotos, type TripPhoto } from "@/hooks/use-trip-photos";
 import { distanceMeters } from "@/lib/photo-upload";
 export type PhotoGroup = {
     key: string;
@@ -35,9 +35,10 @@ export function groupPhotosByPlace(photos: TripPhoto[], markers: {
     lng: number;
 }[], clusterMeters = 60): PhotoGroup[] {
     const byMarker = new Map<string, PhotoGroup>();
+    const markersById = new Map(markers.map((marker) => [marker.id, marker]));
     const loose: PhotoGroup[] = [];
     for (const p of photos) {
-        const m = p.marker_id ? markers.find((x) => x.id === p.marker_id) : undefined;
+        const m = p.marker_id ? markersById.get(p.marker_id) : undefined;
         if (m) {
             const g = byMarker.get(m.id) ?? { key: `m:${m.id}`, lat: m.lat, lng: m.lng, markerId: m.id, photos: [] };
             g.photos.push(p);
@@ -70,13 +71,26 @@ function useZoom() {
 export function PhotoMarkersLayer({ photos: given, onOpen, minZoom, clusterMeters = 60, markerLift = 44 }: PhotoMarkersLayerProps) {
     const translateUI = useTranslation();
     const { trip, markers } = useTrip();
-    const { photos: own, removeLocal, patchLocal } = useTripPhotos(trip.id);
+    const { photos: own, removeLocal, patchLocal } = useTripPhotos(trip.id, { prefetchThumbnails: false });
     const photos = given ?? own;
     const groups = useMemo(() => groupPhotosByPlace(photos, markers, clusterMeters), [photos, markers, clusterMeters]);
     const zoom = useZoom();
     const [open, setOpen] = useState<string | null>(null);
     const openGroup = groups.find((g) => g.key === open);
-    if (minZoom !== undefined && zoom !== null && zoom < minZoom)
+    const isVisible = minZoom === undefined || zoom === null || zoom >= minZoom;
+    useEffect(() => {
+        if (!isVisible) return;
+        const signCovers = () => {
+            for (const group of groups) {
+                const cover = group.photos[group.photos.length - 1];
+                queuePhotoThumbnail(cover.thumb_path ?? cover.path);
+            }
+        };
+        signCovers();
+        const timer = setInterval(signCovers, 10 * 60 * 1000);
+        return () => clearInterval(timer);
+    }, [groups, isVisible]);
+    if (!isVisible)
         return null;
     return (<>
       {translateUI(groups.map((g) => {

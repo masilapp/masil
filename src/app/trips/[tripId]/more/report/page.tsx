@@ -15,7 +15,7 @@ import { DAY_COLORS, RouteSketch } from "@/components/report/route-sketch";
 import { ReportDetail, type ReportDetailDay } from "@/components/report/report-detail";
 import { useTrip } from "@/components/trip/trip-provider";
 import { useExchangeRates } from "@/hooks/use-exchange-rates";
-import { useMarkerPhotos } from "@/hooks/use-marker-photos";
+import { useTripCoverPhoto } from "@/hooks/use-trip-cover-photo";
 import { useExpenses, useScheduleItems, useTransportSummaries } from "@/hooks/use-trip-data";
 import { CATEGORY_META, CATEGORIES } from "@/lib/constants";
 import { formatRange, tripDays } from "@/lib/date";
@@ -37,7 +37,7 @@ export default function ReportPage() {
     const { data: items } = useScheduleItems(trip.id);
     const { data: expenses } = useExpenses(trip.id);
     const { data: transport } = useTransportSummaries(trip.id);
-    const { photos } = useMarkerPhotos(trip.id);
+    const photo = useTripCoverPhoto(trip.id);
     const { convert } = useExchangeRates();
     const [ratio, setRatio] = useState<Ratio>("feed");
     const [busy, setBusy] = useState(false);
@@ -88,8 +88,8 @@ export default function ReportPage() {
             byCategory,
         };
     }, [markers, items, expenses, transport, trip.start_date, trip.end_date, convert]);
-    const cover = photos[0]?.url;
-    const coverMarker: Marker | undefined = markers.find((m) => m.id === photos[0]?.marker_id);
+    const cover = photo?.url;
+    const coverMarker: Marker | undefined = markers.find((m) => m.id === photo?.marker_id);
     const render = async () => {
         if (!cardRef.current)
             return null;

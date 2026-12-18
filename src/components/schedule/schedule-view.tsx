@@ -1,6 +1,8 @@
 "use client";
+import { useMountOnOpen } from "@/hooks/use-mount-on-open";
 import { useTranslation } from "@/components/i18n/language-provider";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, TouchSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -10,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { useTrip } from "@/components/trip/trip-provider";
 import { DayPager, useSwipe } from "@/components/schedule/day-pager";
-import { ScheduleItemSheet, type ItemDraft } from "@/components/schedule/item-sheet";
+import type { ItemDraft } from "@/components/schedule/item-sheet";
 import { TimelineItem } from "@/components/schedule/timeline-item";
 import { useScheduleItems } from "@/hooks/use-trip-data";
 import { MealPreferencesButton } from "@/components/schedule/meal-preferences";
@@ -20,6 +22,8 @@ import { todayISO, tripDays } from "@/lib/date";
 import { insertByTime, isMeal, renumber, sortByTime, sortItems } from "@/lib/schedule";
 import { createClient } from "@/lib/supabase/client";
 import type { Marker, ScheduleItem } from "@/types/db";
+
+const ScheduleItemSheet = dynamic(() => import("@/components/schedule/item-sheet").then((m) => m.ScheduleItemSheet), { ssr: false });
 export type ScheduleSlots = {
     header?: (date: string) => React.ReactNode;
     /** 날짜 칩 아래 보조 정보 */
@@ -44,10 +48,11 @@ export function ScheduleView({ slots }: {
     const router = useRouter();
     const { trip, markers, setFocusMarkerId } = useTrip();
     const supabase = createClient();
-    const { data: allItems, setData, refresh } = useScheduleItems(trip.id);
+    const { data: allItems, loading, setData, refresh } = useScheduleItems(trip.id);
     const days = useMemo(() => tripDays(trip.start_date, trip.end_date), [trip.start_date, trip.end_date]);
     const [index, setIndex] = useState(() => Math.max(0, days.indexOf(todayISO())));
     const [sheetOpen, setSheetOpen] = useState(false);
+    const mountItemSheet = useMountOnOpen(sheetOpen);
     const [editing, setEditing] = useState<ScheduleItem | null>(null);
     const [pendingMarkerId, setPendingMarkerId] = useState<string | null>(null);
     const preferences = mealPreferences(trip);
@@ -209,6 +214,7 @@ export function ScheduleView({ slots }: {
         </div>
       </div>
 
+      {loading && <div role="status" aria-busy="true" className="mt-4 h-20 animate-pulse rounded-xl bg-fill" />}
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
         <SortableContext items={items.map((i) => i.id)} strategy={verticalListSortingStrategy}>
           <ol className="relative mt-2 before:absolute before:bottom-8 before:left-[25px] before:top-10 before:w-[2px] before:rounded-full before:bg-gradient-to-b before:from-primary/40 before:via-sky/40 before:to-transparent">
@@ -246,12 +252,12 @@ export function ScheduleView({ slots }: {
       </div>
       </div>
 
-      <ScheduleItemSheet open={sheetOpen} onOpenChange={setSheetOpen} date={date} item={editing} suggestedTime={suggestedTime} onSave={saveItem} onDelete={deleteItem} pendingMarkerId={pendingMarkerId} onAddPlace={slots?.addPlace
+      {mountItemSheet && <ScheduleItemSheet open={sheetOpen} onOpenChange={setSheetOpen} date={date} item={editing} suggestedTime={suggestedTime} onSave={saveItem} onDelete={deleteItem} pendingMarkerId={pendingMarkerId} onAddPlace={slots?.addPlace
             ? (category) => slots.addPlace!({
                 category,
                 date,
                 onCreated: (m) => setPendingMarkerId(m.id),
             })
-            : undefined} onCreatePoll={slots?.createPoll}/>
+            : undefined} onCreatePoll={slots?.createPoll}/>}
     </div>);
 }

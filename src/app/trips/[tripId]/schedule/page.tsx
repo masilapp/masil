@@ -1,14 +1,16 @@
 "use client";
+import { useMountOnOpen } from "@/hooks/use-mount-on-open";
 import { useTranslation } from "@/components/i18n/language-provider";
 import { useRef, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { AutoPlanButton } from "@/components/assistant/feature-tools";
 import { Play } from "@/components/icons";
 import { TabPage } from "@/components/layout/page-header";
 import { TravelTipCard } from "@/components/tips/travel-tip-card";
-import { AddPlaceSheet, type AddPlacePreset } from "@/components/map/add-place-sheet";
-import { MapsProvider, hasMapsKey } from "@/components/map/trip-map";
+import type { AddPlacePreset } from "@/components/map/add-place-sheet";
+import { MapsProvider, hasMapsKey } from "@/components/map/maps-provider";
 import { ScheduleView, type ScheduleSlots } from "@/components/schedule/schedule-view";
 import { pollForMealUrl } from "@/components/polls/poll-links";
 import { useTrip } from "@/components/trip/trip-provider";
@@ -16,6 +18,8 @@ import { OpenStatusBadge } from "@/components/schedule/open-status-badge";
 import { TransportSummaryCard } from "@/components/transport/transport-summary";
 import { DayWeatherMini, ItemWeatherHint, ScheduleWeather } from "@/components/weather/day-weather";
 import type { Marker } from "@/types/db";
+const AddPlaceSheet = dynamic(() => import("@/components/map/add-place-sheet").then((m) => m.AddPlaceSheet), { ssr: false });
+
 function useBaseSlots(): ScheduleSlots {
     const translateUI=useTranslation();
     const router = useRouter();
@@ -41,6 +45,7 @@ function ScheduleWithMaps() {
     const baseSlots = useBaseSlots();
     const [preset, setPreset] = useState<AddPlacePreset | null>(null);
     const [open, setOpen] = useState(false);
+    const mountAddSheet = useMountOnOpen(open);
     const callback = useRef<((m: Marker) => void) | null>(null);
     const slots: ScheduleSlots = {
         ...baseSlots,
@@ -53,7 +58,7 @@ function ScheduleWithMaps() {
     };
     return (<>
       <ScheduleView slots={slots}/>
-      <AddPlaceSheet open={open} onOpenChange={setOpen} preset={preset} onCreated={(m) => callback.current?.(m)}/>
+      {mountAddSheet && <AddPlaceSheet open={open} onOpenChange={setOpen} preset={preset} onCreated={(m) => callback.current?.(m)}/>}
     </>);
 }
 function ScheduleWithoutMaps() {

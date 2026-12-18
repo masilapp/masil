@@ -3,10 +3,10 @@ import { useTranslation } from "@/components/i18n/language-provider";
 import { usePlaceNames } from "@/hooks/use-place-names";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { seedLiveQuery, useLiveQuery, unwrap } from "@/hooks/use-live-query";
-import { tripQueries } from "@/hooks/use-trip-data";
+import { usePathname } from "next/navigation";
 import { CURRENCIES } from "@/lib/constants";
 import { createClient } from "@/lib/supabase/client";
-import type { Marker, Profile, ScheduleItem, Trip, TripMember } from "@/types/db";
+import type { Marker, Profile, Trip, TripMember } from "@/types/db";
 type TripContextValue = {
     displayCurrency: string;
     setDisplayCurrency: (currency: string) => void;
@@ -26,25 +26,25 @@ type TripContextValue = {
     focusMarkerId: string | null;
     setFocusMarkerId: (id: string | null) => void;
 };
+const MARKER_ROUTES = new Set([
+    "map", "schedule", "story", "album", "expenses",
+    "more/polls", "more/report", "more/settings", "more/transit",
+]);
+const EMPTY_MARKERS: Marker[] = [];
 const TripContext = createContext<TripContextValue | null>(null);
-export function TripProvider({ initialTrip, me, initialMembers, initialMarkers = null, initialSchedule = null, children, }: {
+export function TripProvider({ initialTrip, me, initialMembers, children, }: {
     initialTrip: Trip;
     me: Profile;
     initialMembers: TripMember[];
-    /** 서버가 함께 조회한 장소·일정 (있으면 첫 화면에서 다시 조회하지 않는다) */
-    initialMarkers?: Marker[] | null;
-    initialSchedule?: ScheduleItem[] | null;
     children: React.ReactNode;
 }) {
     const translateUI = useTranslation();
     const tripId = initialTrip.id;
+    const route = usePathname().split("/").slice(3).join("/");
+    const needsMarkers = MARKER_ROUTES.has(route);
     useState(() => {
         seedLiveQuery(`trip:${tripId}`, initialTrip);
         seedLiveQuery(`members:${tripId}`, initialMembers);
-        if (initialMarkers)
-            seedLiveQuery(`markers:${tripId}`, initialMarkers);
-        if (initialSchedule)
-            seedLiveQuery(tripQueries.schedule(tripId).key, initialSchedule);
         return null;
     });
     const supabase = createClient();
@@ -60,7 +60,7 @@ export function TripProvider({ initialTrip, me, initialMembers, initialMarkers =
         const profiles = ids.length ? await unwrap<Profile[]>(supabase.from("profiles").select("*").in("id", ids)) : [];
         return rows.map((r) => ({ ...r, profile: profiles.find((p) => p.id === r.user_id) ?? null }));
     }, [{ table: "trip_members", filter: `trip_id=eq.${tripId}` }], initialMembers);
-    const { data: markers, setData: setMarkers, loading: markersLoading, refresh: refreshMarkers, } = useLiveQuery<Marker[]>(`markers:${tripId}`, () => unwrap<Marker[]>(supabase.from("markers").select("*").eq("trip_id", tripId).order("order_index").order("created_at")), [{ table: "markers", filter: `trip_id=eq.${tripId}` }], []);
+    const { data: markers, setData: setMarkers, loading: markersLoading, refresh: refreshMarkers, } = useLiveQuery<Marker[]>(needsMarkers ? `markers:${tripId}` : null, () => unwrap<Marker[]>(supabase.from("markers").select("*").eq("trip_id", tripId).order("order_index").order("created_at")), [{ table: "markers", filter: `trip_id=eq.${tripId}` }], EMPTY_MARKERS);
     // 한국어가 아닌 언어에서는 장소 이름을 현지·영문 이름으로
     usePlaceNames(markers);
     const [displayCurrency, setCurrency] = useState("KRW");
