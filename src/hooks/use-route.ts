@@ -20,13 +20,14 @@ function memoGet(key: string) {
   return undefined;
 }
 
-function storageGet<T>(key: string): T | undefined {
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function storageGet<T>(key: string, ttlFor: (value: T) => number = () => DAY_MS): T | undefined {
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return undefined;
     const { at, v } = JSON.parse(raw) as { at: number; v: T };
-    // 경로는 하루 동안 재사용
-    return Date.now() - at < 864e5 ? v : undefined;
+    return Date.now() - at < ttlFor(v) ? v : undefined;
   } catch {
     return undefined;
   }
@@ -126,15 +127,7 @@ function legStoreKey(from: LatLng, to: LatLng, departure?: string) {
   return `rf:leg:v2:${FARE_MODEL_VERSION}:${getClientLanguage()}:${r5(from)}>${r5(to)}@${departure ?? ""}`;
 }
 function legStoreGet(key: string): DirectionsRoute | undefined {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return undefined;
-    const { at, v } = JSON.parse(raw) as { at: number; v: DirectionsRoute };
-    const ttl = v.mode === "TRANSIT" ? 12 * 36e5 : 864e5;
-    return Date.now() - at < ttl ? v : undefined;
-  } catch {
-    return undefined;
-  }
+  return storageGet<DirectionsRoute>(key, (route) => route.mode === "TRANSIT" ? DAY_MS / 2 : DAY_MS);
 }
 /** 한국어 화면인데 역·노선 이름이 아직 일본어로 남아 있는지 */
 function untranslated(route: DirectionsRoute) {

@@ -3,6 +3,7 @@ import { computeAuto, computeDirections, takeBudget, UpstreamError, type Directi
 import { createClient } from "@/lib/supabase/server";
 import { getServerLanguage } from "@/lib/i18n/server";
 import { koreanizeDeep } from "@/lib/server/koreanize";
+import { mapConcurrent } from "@/lib/concurrency";
 
 /**
  * 한국어 사용자에게는 일본어 역·노선명을 한국어로 바꿔 준다.
@@ -46,15 +47,8 @@ export async function POST(request: Request) {
     if (points.length < 2) return NextResponse.json({ legs: [] });
     if (!takeBudget(user.id, points.length - 1)) return tooMany();
     // 동시 외부 호출을 4개로 제한
-    const legs: (DirectionsRoute | null)[] = new Array(points.length - 1).fill(null);
-    let next = 0;
-    await Promise.all(
-      Array.from({ length: Math.min(4, legs.length) }, async () => {
-        while (next < legs.length) {
-          const i = next++;
-          legs[i] = await computeAuto(points[i], points[i + 1], key).catch(() => null);
-        }
-      })
+    const legs = await mapConcurrent(points.slice(0, -1), 4, (from, i) =>
+      computeAuto(from, points[i + 1], key).catch(() => null),
     );
     return NextResponse.json({ legs: await localize(legs) });
   }
