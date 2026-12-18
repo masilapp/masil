@@ -179,6 +179,23 @@ function legStoreSet(key: string, route: DirectionsRoute) {
   storageSet(key, route);
 }
 
+const DAY_LEG_LIMIT = 4;
+const dayLegRequests = new Set<Promise<DirectionsRoute | null>>();
+
+async function fetchDayLeg(from: LatLng, to: LatLng, departure: string | undefined, active: () => boolean) {
+  while (active() && dayLegRequests.size >= DAY_LEG_LIMIT) {
+    await Promise.race(dayLegRequests);
+  }
+  if (!active()) return null;
+  const request = fetchDirections(from, to, "AUTO", departure, { quick: true }).catch(() => null);
+  dayLegRequests.add(request);
+  try {
+    return await request;
+  } finally {
+    dayLegRequests.delete(request);
+  }
+}
+
 /**
  * 정류장 사이 실제 이동 경로.
  * 처음엔 추정 곡선으로 바로 그리고, 구간마다 따로 받아 도착하는 대로 실제 경로로 바꾼다.
@@ -212,12 +229,12 @@ export function useDayLegs(stops: Stop[], enabled = true) {
     setLoading(pendingLegs.length > 0);
 
     const resolveLegs = async () => {
-      const needsLabels = await mapConcurrent(pendingLegs, 4, async ({ leg, index }) => {
+      const needsLabels = await mapConcurrent(pendingLegs, DAY_LEG_LIMIT, async ({ leg, index }) => {
         if (!alive) return null;
         const { from, to, departure } = leg;
         const a = { lat: from.marker.lat, lng: from.marker.lng };
         const b = { lat: to.marker.lat, lng: to.marker.lng };
-        const route = await fetchDirections(a, b, "AUTO", departure, { quick: true }).catch(() => null);
+        const route = await fetchDayLeg(a, b, departure, () => alive);
         if (!alive) return null;
         const key = legStoreKey(a, b, departure);
         if (route) legStoreSet(key, route);

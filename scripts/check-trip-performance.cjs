@@ -84,9 +84,18 @@ async function checkDayLegs() {
   assert.equal(state[0][2].route, null);
   assert.deepEqual(state[0][2].path, ["fallback"]);
 
-  const changed = stops.map((stop, i) => i === 0 ? { ...stop, item: { ...stop.item, time: "11:00" } } : stop);
-  render(changed, true);
+  const changeTime = (time) => stops.map((stop) => ({ ...stop, item: { ...stop.item, time } }));
+  render(changeTime("11:00"), true);
   assert.equal(state[0][0].departure, "2026-12-18T11:00:00Z");
+  assert.equal(active, 4);
+  render(changeTime("12:00"), true);
+  assert.equal(active, 4);
+  release.shift()();
+  await tick();
+  assert.equal(active, 4);
+  assert.equal(peak, 4);
+  assert.equal(state[0][0].departure, "2026-12-18T12:00:00Z");
+  assert.ok(state[0][0].pending);
   render([], false);
   release.splice(0).forEach((resolve) => resolve());
   await tick();
