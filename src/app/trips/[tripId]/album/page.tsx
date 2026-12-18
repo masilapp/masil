@@ -1,4 +1,5 @@
 "use client";
+import { useMountOnOpen } from "@/hooks/use-mount-on-open";
 import { useTranslation } from "@/components/i18n/language-provider";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { format, parseISO } from "date-fns";
@@ -8,7 +9,7 @@ import { toast } from "sonner";
 import { Camera, Images, MapPin, Sparkles } from "@/components/icons";
 import { SelectionBar, UploadFab } from "@/components/album/album-actions";
 import { PhotoGrid, type GridEntry } from "@/components/album/photo-grid";
-import { PhotoViewer } from "@/components/album/photo-viewer";
+import dynamic from "next/dynamic";
 import { PageHeader, TabPage } from "@/components/layout/page-header";
 import { useTrip } from "@/components/trip/trip-provider";
 import { UserAvatar } from "@/components/user-avatar";
@@ -21,6 +22,8 @@ import { tripDays } from "@/lib/date";
 import { MAX_FILES_PER_PICK, deletePhotos, enqueuePhotos } from "@/lib/photo-upload";
 import { downloadPhotos, sharePhotos } from "@/lib/photo-share";
 import { cn } from "@/lib/utils";
+const PhotoViewer = dynamic(() => import("@/components/album/photo-viewer").then((m) => m.PhotoViewer), { ssr: false });
+
 type Filter = "all" | "day" | "place" | "mine";
 type Section = {
     key: string;
@@ -42,7 +45,7 @@ const dayKeyOf = (p: TripPhoto) => format(new Date(p.time), "yyyy-MM-dd");
 export default function AlbumPage() {
     const translateUI = useTranslation();
     const { trip, me, members, memberById, markers } = useTrip();
-    const { photos, uploads, loading, removeLocal, patchLocal } = useTripPhotos(trip.id);
+    const { photos, uploads, loading, removeLocal, patchLocal } = useTripPhotos(trip.id, { prefetchThumbnails: false });
     const [filter, setFilter] = useState<Filter>("all");
     const [day, setDay] = useState<string | null>(null);
     const [selection, setSelection] = useState<Set<string> | null>(null);
@@ -62,7 +65,9 @@ export default function AlbumPage() {
         const map = new Map<string, TripPhoto[]>();
         photos.forEach((p) => {
             const k = dayKeyOf(p);
-            map.set(k, [...(map.get(k) ?? []), p]);
+            const group = map.get(k);
+            if (group) group.push(p);
+            else map.set(k, [p]);
         });
         return map;
     }, [photos]);
@@ -76,7 +81,9 @@ export default function AlbumPage() {
             const map = new Map<string, TripPhoto[]>();
             list.forEach((p) => {
                 const k = dayKeyOf(p);
-                map.set(k, [...(map.get(k) ?? []), p]);
+                const group = map.get(k);
+                if (group) group.push(p);
+                else map.set(k, [p]);
             });
             return Array.from(map.entries())
                 .sort(([a], [b]) => (a < b ? -1 : 1))
@@ -88,13 +95,16 @@ export default function AlbumPage() {
             return day && byDay.has(day) ? [{ key: day, ...dayLabel(day), photos: byDay.get(day)! }] : [];
         if (filter === "place") {
             const map = new Map<string, TripPhoto[]>();
+            const markersById = new Map(markers.map((marker) => [marker.id, marker]));
             photos.forEach((p) => {
-                const k = p.marker_id && markers.some((m) => m.id === p.marker_id) ? p.marker_id : "none";
-                map.set(k, [...(map.get(k) ?? []), p]);
+                const k = p.marker_id && markersById.has(p.marker_id) ? p.marker_id : "none";
+                const group = map.get(k);
+                if (group) group.push(p);
+                else map.set(k, [p]);
             });
             return Array.from(map.entries())
                 .map(([k, ps]) => {
-                const m = markers.find((x) => x.id === k);
+                const m = markersById.get(k);
                 return { key: k, title: m?.name ?? "장소 미지정", sub: m ? dayLabel(dayKeyOf(ps[0])).title : undefined, markerId: m?.id, photos: ps };
             })
                 .sort((a, b) => (a.key === "none" ? 1 : b.key === "none" ? -1 : a.photos[0].time < b.photos[0].time ? -1 : 1));
@@ -103,6 +113,7 @@ export default function AlbumPage() {
     }, [filter, photos, me.id, day, byDay, markers, dayLabel]);
     const visible = useMemo(() => sections.flatMap((s) => s.photos), [sections]);
     const viewerIndex = viewerId ? visible.findIndex((p) => p.id === viewerId) : -1;
+    const mountViewer = useMountOnOpen(viewerIndex >= 0);
     const contributors = useMemo(() => {
         const ids = Array.from(new Set(photos.map((p) => p.user_id)));
         return ids.map((id) => ({ id, profile: memberById(id)?.profile ?? (id === me.id ? me : null) }));
@@ -255,7 +266,7 @@ export default function AlbumPage() {
         {translateUI(null)}
       </BottomSheet>
 
-      <PhotoViewer photos={visible} index={viewerIndex >= 0 ? viewerIndex : null} onClose={() => setViewerId(null)} onIndexChange={(i) => visible[i] && setViewerId(visible[i].id)} onDeleted={removeLocal} onPatched={patchLocal}/>
+      {mountViewer && <PhotoViewer photos={visible} index={viewerIndex >= 0 ? viewerIndex : null} onClose={() => setViewerId(null)} onIndexChange={(i) => visible[i] && setViewerId(visible[i].id)} onDeleted={removeLocal} onPatched={patchLocal}/>}
     </TabPage>);
 }
 function SectionHeader({ title, sub, right, icon }: {

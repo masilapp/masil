@@ -6,7 +6,7 @@ import { NotificationScheduler } from "@/components/notifications/notification-s
 import { OfflineBanner } from "@/components/offline/offline-banner";
 import { TripProvider } from "@/components/trip/trip-provider";
 import { createClient } from "@/lib/supabase/server";
-import type { Marker, Profile, ScheduleItem, Trip, TripMember } from "@/types/db";
+import type { Profile, Trip, TripMember } from "@/types/db";
 export const dynamic = "force-dynamic";
 export default async function TripLayout({ children, params }: {
     children: React.ReactNode;
@@ -26,13 +26,9 @@ export default async function TripLayout({ children, params }: {
         picture?: string;
     };
     const user = { id: claims.sub, email: (claims.email as string | undefined) ?? null };
-    // 여행·멤버를 병렬로 조회한 뒤 멤버 프로필만 가져온다
-    // 여행·멤버·장소·일정을 한 번에 조회해 넘긴다 (브라우저가 화면을 띄운 뒤 다시 조회하지 않게)
-    const [{ data: trip }, { data: memberRows }, { data: markers }, { data: schedule }] = await Promise.all([
+    const [{ data: trip }, { data: memberRows }] = await Promise.all([
         supabase.from("trips").select("*").eq("id", params.tripId).maybeSingle(),
         supabase.from("trip_members").select("*").eq("trip_id", params.tripId).order("joined_at"),
-        supabase.from("markers").select("*").eq("trip_id", params.tripId).order("order_index").order("created_at"),
-        supabase.from("schedule_items").select("*").eq("trip_id", params.tripId).order("date").order("order_index"),
     ]);
     if (!trip)
         notFound();
@@ -50,7 +46,7 @@ export default async function TripLayout({ children, params }: {
         avatar_url: meta.avatar_url ?? meta.picture ?? null,
         email: user.email,
     };
-    return (<TripProvider initialTrip={trip as Trip} me={me} initialMembers={withProfiles} initialMarkers={(markers ?? null) as Marker[] | null} initialSchedule={(schedule ?? null) as ScheduleItem[] | null}>
+    return (<TripProvider initialTrip={trip as Trip} me={me} initialMembers={withProfiles}>
       <LocationSharingProvider>
         <OfflineBanner />
         <NotificationScheduler />

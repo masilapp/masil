@@ -8,6 +8,7 @@ import { isLlmConfigured, llm, models } from "@/lib/server/llm";
 const JAPANESE = /[぀-ヿ㐀-鿿ｦ-ﾟ]/;
 const HANGUL = /[가-힣]/;
 const cache = new Map<string, string>();
+const pending = new Map<string, Promise<void>>();
 const MAX_CACHE = 5000;
 
 export const needsKoreanize = (s: string) => JAPANESE.test(s) && !HANGUL.test(s);
@@ -52,12 +53,23 @@ export async function koreanize(texts: string[], maxWaitMs = 2500): Promise<Map<
   const unique = Array.from(new Set(texts.filter(needsKoreanize)));
   const missing = unique.filter((t) => !cache.has(t));
   if (missing.length && isLlmConfigured()) {
-    const work = (async () => {
-      for (let i = 0; i < missing.length; i += 60) await translateBatch(missing.slice(i, i + 60)).catch(() => undefined);
-    })();
-    // 번역이 늦어도 경로 응답은 오래 붙잡지 않는다. 늦게 끝난 번역은 캐시에 남아 다음 요청부터 쓰인다.
+    const fresh = missing.filter((text) => !pending.has(text));
+    let queue = Promise.resolve();
+    for (let i = 0; i < fresh.length; i += 60) {
+      const batch = fresh.slice(i, i + 60);
+      queue = queue.then(() => translateBatch(batch)).catch(() => undefined).finally(() => {
+        batch.forEach((text) => pending.delete(text));
+      });
+      batch.forEach((text) => pending.set(text, queue));
+    }
+    const work = Promise.all(new Set(missing.map((text) => pending.get(text))));
     keepAlive(work);
-    await Promise.race([work, new Promise((r) => setTimeout(r, maxWaitMs))]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([work, new Promise<void>((resolve) => { timer = setTimeout(resolve, maxWaitMs); })]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
   return new Map(unique.map((t) => [t, cache.get(t) ?? t]));
 }

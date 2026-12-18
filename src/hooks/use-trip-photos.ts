@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import { useLiveQuery, unwrap } from "@/hooks/use-live-query";
+import { invalidate, useLiveQuery, unwrap } from "@/hooks/use-live-query";
 import { createClient } from "@/lib/supabase/client";
 import {
   PHOTO_BUCKET,
@@ -69,15 +69,34 @@ async function signPaths(paths: string[]) {
     const job = (async () => {
       const { data } = await createClient().storage.from(PHOTO_BUCKET).createSignedUrls(chunk, TTL_SEC);
       const exp = Date.now() + TTL_SEC * 1000;
-      (data ?? []).forEach((d) => {
-        if (d.path && d.signedUrl) urlCache.set(d.path, { url: d.signedUrl, exp });
-      });
-      notifyCache();
+      let changed = false;
+      for (const item of data ?? []) {
+        if (!item.path || !item.signedUrl) continue;
+        urlCache.set(item.path, { url: item.signedUrl, exp });
+        changed = true;
+      }
+      if (changed) notifyCache();
     })().finally(() => chunk.forEach((p) => inflight.delete(p)));
     chunk.forEach((p) => inflight.set(p, job));
     waits.push(job);
   }
   await Promise.all(waits.map((w) => w.catch(() => {})));
+}
+
+/** 같은 화면에서 곧 표시할 썸네일을 한 요청으로 묶는다. */
+const thumbnailQueue = new Set<string>();
+let thumbnailTimer: ReturnType<typeof setTimeout> | undefined;
+
+export function queuePhotoThumbnail(path: string) {
+  if (cached(path) || inflight.has(path)) return;
+  thumbnailQueue.add(path);
+  if (thumbnailTimer !== undefined) return;
+  thumbnailTimer = setTimeout(() => {
+    const paths = Array.from(thumbnailQueue);
+    thumbnailQueue.clear();
+    thumbnailTimer = undefined;
+    void signPaths(paths);
+  }, 30);
 }
 
 /** 경로 하나의 서명 URL (캐시 우선) */
@@ -116,20 +135,25 @@ export function usePhotoUploads(tripId: string, markerId?: string) {
 
 // ---------- 메인 훅 ----------
 
-/**
- * 여행방 사진 전체 (실시간). 촬영 시각 오름차순.
- * eagerFull: 원본 URL도 미리 서명 (리포트 표지 등)
- */
-export function useTripPhotos(tripId: string, opts: { eagerFull?: boolean } = {}) {
-  const { eagerFull = false } = opts;
-  const supabase = createClient();
+/** 여행방 또는 한 장소의 사진 (실시간). 촬영 시각 오름차순. */
+export function useTripPhotos(tripId: string, { markerId, prefetchThumbnails = true }: { markerId?: string; prefetchThumbnails?: boolean } = {}) {
+  const tripKey = `photos-trip:${tripId}`;
   const { data: rows, setData: setRows, loading, refresh } = useLiveQuery<MarkerPhoto[]>(
-    `photos-trip:${tripId}`,
-    () => unwrap(supabase.from("marker_photos").select("*").eq("trip_id", tripId).order("created_at", { ascending: true })),
+    markerId ? `photos-marker:${tripId}:${markerId}` : tripKey,
+    () => {
+      const query = createClient().from("marker_photos").select("*").eq("trip_id", tripId);
+      if (markerId) query.eq("marker_id", markerId);
+      return unwrap(query.order("created_at", { ascending: true }));
+    },
+    // 사진을 다른 장소로 옮겨도 기존 장소의 목록을 갱신해야 한다.
     [{ table: "marker_photos", filter: `trip_id=eq.${tripId}` }],
     []
   );
-  const uploads = usePhotoUploads(tripId);
+  const allUploads = usePhotoUploads(tripId);
+  const uploads = useMemo(
+    () => markerId ? allUploads.filter((item) => item.markerId === markerId) : allUploads,
+    [allUploads, markerId],
+  );
   const version = useSignedUrlVersion();
 
   // 업로드 완료 직후 실시간 반영 전에도 바로 보이도록 합친다
@@ -141,21 +165,22 @@ export function useTripPhotos(tripId: string, opts: { eagerFull?: boolean } = {}
 
   useEffect(() => {
     // 진행 중인 묶음이 끝난 뒤에 정리해야 진행률(완료/전체)이 유지된다
-    if (uploads.some((u) => u.status !== "done" && u.status !== "error")) return;
+    if (allUploads.some((u) => u.status !== "done" && u.status !== "error")) return;
     const ids = new Set(rows.map((r) => r.id));
     if (uploads.some((u) => u.status === "done" && u.row && ids.has(u.row.id))) settleUploads(ids);
-  }, [rows, uploads]);
+  }, [rows, uploads, allUploads]);
 
   useEffect(() => {
+    if (!prefetchThumbnails) return;
     const sign = () => {
-      const paths = merged.flatMap((r) => (eagerFull ? [r.thumb_path ?? r.path, r.path] : [r.thumb_path ?? r.path]));
+      const paths = merged.map((r) => r.thumb_path ?? r.path);
       if (paths.some((p) => !cached(p))) signPaths(paths);
     };
     sign();
     // 만료 전에 다시 서명
     const timer = setInterval(sign, 10 * 60 * 1000);
     return () => clearInterval(timer);
-  }, [merged, eagerFull]);
+  }, [merged, prefetchThumbnails]);
 
   // 서명 URL이 준비된 사진의 로컬 미리보기는 해제
   useEffect(() => {
@@ -180,12 +205,19 @@ export function useTripPhotos(tripId: string, opts: { eagerFull?: boolean } = {}
     (ids: string[]) => {
       settleUploads(new Set(ids));
       setRows((prev) => prev.filter((r) => !ids.includes(r.id)));
+      if (markerId) invalidate(tripKey);
     },
-    [setRows]
+    [markerId, setRows, tripKey]
   );
   const patchLocal = useCallback(
-    (id: string, next: Partial<MarkerPhoto>) => setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...next } : r))),
-    [setRows]
+    (id: string, next: Partial<MarkerPhoto>) => {
+      setRows((prev) => {
+        const patched = prev.map((r) => (r.id === id ? { ...r, ...next } : r));
+        return markerId ? patched.filter((r) => r.marker_id === markerId) : patched;
+      });
+      if (markerId) invalidate(tripKey);
+    },
+    [markerId, setRows, tripKey]
   );
 
   return { photos, uploads, loading, refresh, removeLocal, patchLocal };

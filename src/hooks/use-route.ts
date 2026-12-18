@@ -1,5 +1,7 @@
 "use client";
 import {FARE_MODEL_VERSION} from "@/lib/transport-fares";
+import { useLanguage } from "@/components/i18n/language-provider";
+import { mapConcurrent } from "@/lib/concurrency";
 import { getClientLanguage } from "@/lib/i18n/client";
 
 import { useEffect, useState } from "react";
@@ -57,25 +59,24 @@ export function fetchDirections(from: LatLng, to: LatLng, mode: DirectionsMode |
   const timeless = mode === "WALK" || mode === "DRIVE";
   const stored = timeless && !fresh ? storageGet<DirectionsRoute | null>(key) : undefined;
   if (stored) return Promise.resolve(stored);
-  const hit = fresh ? undefined : memoGet(key);
+  const memoKey = quick ? `${key}:quick` : key;
+  const hit = fresh ? undefined : memoGet(memoKey);
   if (hit) return (hit as Promise<DirectionsRoute | null>).then((route) => {
     const requested = departureTime ? Date.parse(departureTime) : Date.now();
-    if (route?.source === "transitous" && route.departureTime && Date.parse(route.departureTime) < requested) { memo.delete(key); return fetchDirections(from, to, mode, departureTime); }
+    if (route?.source === "transitous" && route.departureTime && Date.parse(route.departureTime) < requested) { memo.delete(memoKey); return fetchDirections(from, to, mode, departureTime, opts); }
     if (route?.source === "transitous" && route.arrivalTime && Number.isFinite(Date.parse(route.arrivalTime))) return { ...route, durationSec: Math.max(0, Math.round((Date.parse(route.arrivalTime) - requested) / 1000)) };
     return route;
   });
   const p = post<{ route: DirectionsRoute | null }>({ from, to, mode, departureTime, quick })
     .then((d) => {
-      if (timeless && d.route) storageSet(key, d.route);
-      // 번역을 기다리지 않은 응답은 다른 화면(길찾기)에 재사용하지 않는다
-      if (quick && d.route && untranslated(d.route)) memo.delete(key);
+      if (timeless && d.route && !untranslated(d.route)) storageSet(key, d.route);
       return d.route;
     })
     .catch((e) => {
-      memo.delete(key);
+      memo.delete(memoKey);
       throw e;
     });
-  memo.set(key, { at: Date.now(), p });
+  memo.set(memoKey, { at: Date.now(), p });
   return p;
 }
 
@@ -120,7 +121,7 @@ export function dayStops(items: ScheduleItem[], markers: Marker[], date: string)
 
 export type RouteLeg = { from: Stop; to: Stop; path: LatLng[]; route: DirectionsRoute | null; pending?: boolean; /** 경로 계산에 쓴 출발 시각 */ departure?: string };
 
-const JAPANESE = /[\u3040-\u30ff\u3400-\u9fff]/;
+const JAPANESE = /[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]/;
 const HANGUL = /[가-힣]/;
 /** 한 구간 경로 저장: 일정 시각 기준이라 대중교통도 반나절, 도보·차량은 하루 */
 function legStoreKey(from: LatLng, to: LatLng, departure?: string) {
@@ -129,16 +130,70 @@ function legStoreKey(from: LatLng, to: LatLng, departure?: string) {
 function legStoreGet(key: string): DirectionsRoute | undefined {
   return storageGet<DirectionsRoute>(key, (route) => route.mode === "TRANSIT" ? DAY_MS / 2 : DAY_MS);
 }
-/** 한국어 화면인데 역·노선 이름이 아직 일본어로 남아 있는지 */
-function untranslated(route: DirectionsRoute) {
-  if (getClientLanguage() !== "ko") return false;
-  const names = route.steps.flatMap((s) => (s.transit ? [s.transit.line, s.transit.departureStop ?? "", s.transit.arrivalStop ?? ""] : []));
-  return names.some((n) => JAPANESE.test(n) && !HANGUL.test(n));
+const TRANSIT_LABEL_FIELDS = ["line", "lineName", "departureStop", "arrivalStop", "headsign", "vehicleName"] as const;
+
+function routeLabels(route: DirectionsRoute) {
+  return route.steps.flatMap(({ transit, instruction }) => [
+    instruction,
+    ...(transit ? TRANSIT_LABEL_FIELDS.map((field) => transit[field]) : []),
+  ]).filter((label): label is string => !!label && label.length < 400 && JAPANESE.test(label) && !HANGUL.test(label));
 }
+
+function untranslated(route: DirectionsRoute) {
+  return getClientLanguage() === "ko" && routeLabels(route).length > 0;
+}
+
+function translateRoute(route: DirectionsRoute, labels: Map<string, string>): DirectionsRoute {
+  const replace = (text: string | null) => text === null ? null : labels.get(text) ?? text;
+  return {
+    ...route,
+    steps: route.steps.map((step) => {
+      const transit = step.transit && { ...step.transit };
+      if (transit) {
+        for (const field of TRANSIT_LABEL_FIELDS) {
+          const original = transit[field];
+          const translated = original && labels.get(original);
+          if (translated) transit[field] = translated;
+        }
+      }
+      return { ...step, instruction: replace(step.instruction), transit };
+    }),
+  };
+}
+
+async function fetchRouteLabels(routes: DirectionsRoute[], active: () => boolean) {
+  const unique = Array.from(new Set(routes.flatMap(routeLabels)));
+  const batches: string[][] = [];
+  for (let i = 0; i < unique.length; i += 60) batches.push(unique.slice(i, i + 60));
+  const results = await mapConcurrent(batches, 2, async (labels) => {
+    if (!active()) return {};
+    const result = await post<{ labels: Record<string, string> }>({ labels }).catch(() => null);
+    return result?.labels ?? {};
+  });
+  return new Map(results.flatMap((result) => Object.entries(result)));
+}
+
 function legStoreSet(key: string, route: DirectionsRoute) {
   // 번역이 덜 끝난 응답은 저장하지 않고 다음에 다시 받는다
   if (untranslated(route)) return;
   storageSet(key, route);
+}
+
+const DAY_LEG_LIMIT = 4;
+const dayLegRequests = new Set<Promise<DirectionsRoute | null>>();
+
+async function fetchDayLeg(from: LatLng, to: LatLng, departure: string | undefined, active: () => boolean) {
+  while (active() && dayLegRequests.size >= DAY_LEG_LIMIT) {
+    await Promise.race(dayLegRequests);
+  }
+  if (!active()) return null;
+  const request = fetchDirections(from, to, "AUTO", departure, { quick: true }).catch(() => null);
+  dayLegRequests.add(request);
+  try {
+    return await request;
+  } finally {
+    dayLegRequests.delete(request);
+  }
 }
 
 /**
@@ -149,15 +204,16 @@ function legStoreSet(key: string, route: DirectionsRoute) {
 export function useDayLegs(stops: Stop[], enabled = true) {
   const [legs, setLegs] = useState<RouteLeg[] | null>(null);
   const [loading, setLoading] = useState(false);
-  const signature = stops.map((s) => `${s.marker.id}@${r5(s.marker)}`).join("|");
+  const { language } = useLanguage();
+  const signature = JSON.stringify(stops.map(({ marker, item }) => [marker.id, r5(marker), item.date, item.time]));
 
   useEffect(() => {
     if (!enabled || stops.length < 2) {
       setLegs(stops.length < 2 ? [] : null);
+      setLoading(false);
       return;
     }
     let alive = true;
-    // 지금 시각이 아니라 일정 시각 기준으로 계산한다 (밤에 보면 첫차 대기 시간이 붙는 문제)
     const pairs = stops.slice(1).map((to, i) => {
       const from = stops[i];
       return { from, to, departure: legDeparture(from.marker, from.item.date, from.item.time, to.item.date === from.item.date ? to.item.time : null) };
@@ -169,40 +225,46 @@ export function useDayLegs(stops: Stop[], enabled = true) {
         : { from, to, departure, route: null, path: arcPath(from.marker, to.marker), pending: true };
     });
     setLegs(initial);
-    let left = initial.filter((l) => l.pending).length;
-    setLoading(left > 0);
-    initial.forEach((leg, i) => {
-      if (!leg.pending) return;
-      const a = { lat: leg.from.marker.lat, lng: leg.from.marker.lng };
-      const b = { lat: leg.to.marker.lat, lng: leg.to.marker.lng };
-      const key = legStoreKey(a, b, leg.departure);
-      const apply = (route: DirectionsRoute | null) =>
-        setLegs((prev) => prev && prev.map((l, j) => (j === i ? { ...l, route, path: route?.polyline ? decodePolyline(route.polyline) : l.path, pending: false } : l)));
-      fetchDirections(a, b, "AUTO", leg.departure, { quick: true })
-        .catch(() => null)
-        .then((route) => {
-          if (!alive) return;
-          if (route) legStoreSet(key, route);
-          apply(route);
-          if (--left === 0) setLoading(false);
-          // 서버가 번역을 기다리지 않고 먼저 돌려준 경우, 번역이 끝날 즈음 한 번 더 받아 이름만 바꾼다
-          if (route && untranslated(route))
-            setTimeout(() => {
-              if (!alive) return;
-              fetchDirections(a, b, "AUTO", leg.departure, { fresh: true })
-                .then((next) => {
-                  if (!alive || !next) return;
-                  legStoreSet(key, next);
-                  apply(next);
-                })
-                .catch(() => undefined);
-            }, 3500);
-        });
-    });
+    const pendingLegs = initial.flatMap((leg, index) => leg.pending ? [{ leg, index }] : []);
+    setLoading(pendingLegs.length > 0);
+
+    const resolveLegs = async () => {
+      const needsLabels = await mapConcurrent(pendingLegs, DAY_LEG_LIMIT, async ({ leg, index }) => {
+        if (!alive) return null;
+        const { from, to, departure } = leg;
+        const a = { lat: from.marker.lat, lng: from.marker.lng };
+        const b = { lat: to.marker.lat, lng: to.marker.lng };
+        const route = await fetchDayLeg(a, b, departure, () => alive);
+        if (!alive) return null;
+        const key = legStoreKey(a, b, departure);
+        if (route) legStoreSet(key, route);
+        setLegs((previous) => previous && previous.map((current, i) =>
+          i === index ? { ...current, route, path: route?.polyline ? decodePolyline(route.polyline) : current.path, pending: false } : current,
+        ));
+        return route && untranslated(route) ? { route, index, key } : null;
+      });
+      if (!alive) return;
+      setLoading(false);
+      const translatedLegs = needsLabels.filter((leg) => leg !== null);
+      if (!translatedLegs.length) return;
+
+      const labels = await fetchRouteLabels(translatedLegs.map(({ route }) => route), () => alive);
+      if (!alive || !labels.size) return;
+      const updates = new Map(translatedLegs.map(({ route, index, key }) => {
+        const next = translateRoute(route, labels);
+        legStoreSet(key, next);
+        return [index, next] as const;
+      }));
+      setLegs((previous) => previous && previous.map((leg, index) => {
+        const route = updates.get(index);
+        return route ? { ...leg, route } : leg;
+      }));
+    };
+    void resolveLegs();
     return () => {
       alive = false;
     };
-  }, [signature, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [signature, enabled, language]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return { legs, loading };
 }

@@ -2,7 +2,7 @@
 import { useTranslation } from "@/components/i18n/language-provider";
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { MapsProvider, hasMapsKey } from "@/components/map/trip-map";
+import { MapsProvider, hasMapsKey } from "@/components/map/maps-provider";
 import { RouteStory } from "@/components/story/route-story";
 function StoryInner() {
     const params = useSearchParams();

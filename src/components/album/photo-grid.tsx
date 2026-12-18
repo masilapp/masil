@@ -5,7 +5,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 import { CheckCircle, ImageSquare, Replay, Warning, X } from "@/components/icons";
 import { ProgressRing } from "@/components/album/progress-ring";
 import { UserAvatar } from "@/components/user-avatar";
-import { refreshSignedUrl, type TripPhoto } from "@/hooks/use-trip-photos";
+import { queuePhotoThumbnail, refreshSignedUrl, type TripPhoto } from "@/hooks/use-trip-photos";
 import { dismissUpload, retryUpload, type UploadItem } from "@/lib/photo-upload";
 import type { Profile } from "@/types/db";
 import { cn } from "@/lib/utils";
@@ -74,6 +74,25 @@ function useWidth<T extends HTMLElement>() {
     }, []);
     return [ref, width] as const;
 }
+const thumbnailObservers = new Map<Element, (visible: boolean) => void>();
+let thumbnailObserver: IntersectionObserver | undefined;
+
+function observeThumbnail(element: Element, onVisibility: (visible: boolean) => void) {
+    thumbnailObserver ??= new IntersectionObserver((entries) => {
+        for (const entry of entries) thumbnailObservers.get(entry.target)?.(entry.isIntersecting);
+    }, { rootMargin: "300px" });
+    thumbnailObservers.set(element, onVisibility);
+    thumbnailObserver.observe(element);
+    return () => {
+        thumbnailObservers.delete(element);
+        thumbnailObserver?.unobserve(element);
+        if (thumbnailObservers.size === 0) {
+            thumbnailObserver?.disconnect();
+            thumbnailObserver = undefined;
+        }
+    };
+}
+
 export function PhotoGrid({ entries, selection, showUploader, profileOf, onOpen, onToggle, onLongPress, targetHeight = 132, }: {
     entries: GridEntry[];
     /** null이면 일반 모드 */
@@ -116,13 +135,34 @@ const PhotoTile = memo(function PhotoTile({ photo, w, h, selecting, selected, up
     } | null>(null);
     const fired = useRef(false);
     const resigned = useRef(false);
+    const tile = useRef<HTMLButtonElement>(null);
+    const path = photo.thumb_path ?? photo.path;
+    useEffect(() => {
+        const element = tile.current;
+        if (!element) return;
+        if (typeof IntersectionObserver === "undefined") {
+            queuePhotoThumbnail(path);
+            return;
+        }
+        let timer: ReturnType<typeof setInterval> | undefined;
+        const unobserve = observeThumbnail(element, (visible) => {
+            clearInterval(timer);
+            if (!visible) return;
+            queuePhotoThumbnail(path);
+            timer = setInterval(() => queuePhotoThumbnail(path), 10 * 60 * 1000);
+        });
+        return () => {
+            unobserve();
+            clearInterval(timer);
+        };
+    }, [path]);
     useEffect(() => setFailed(false), [photo.thumbUrl]);
     const cancel = () => {
         if (press.current)
             clearTimeout(press.current.t);
         press.current = null;
     };
-    return (<button type="button" aria-label={photo.caption ?? translateUI("사진")} aria-pressed={selecting ? selected : undefined} className="relative shrink-0 overflow-hidden rounded-[10px] bg-ink/[0.06] outline-none focus-visible:ring-2 focus-visible:ring-primary" style={{ width: w, height: h, WebkitTouchCallout: "none" }} onContextMenu={(e) => e.preventDefault()} onPointerDown={(e) => {
+    return (<button ref={tile} type="button" aria-label={photo.caption ?? translateUI("사진")} aria-pressed={selecting ? selected : undefined} className="relative shrink-0 overflow-hidden rounded-[10px] bg-ink/[0.06] outline-none focus-visible:ring-2 focus-visible:ring-primary" style={{ width: w, height: h, WebkitTouchCallout: "none" }} onContextMenu={(e) => e.preventDefault()} onPointerDown={(e) => {
             fired.current = false;
             const t = setTimeout(() => {
                 fired.current = true;
